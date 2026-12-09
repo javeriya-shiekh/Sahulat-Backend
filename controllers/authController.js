@@ -4,7 +4,17 @@ import Provider from "../models/Provider.js";
 import Wallet from "../models/Wallet.js";
 import { signToken } from "../utils/token.js";
 
-const publicUser = (u) => ({ id: u._id, name: u.name, email: u.email, role: u.role });
+// UPDATED: Now sends status + isVerified + area so frontend can block unverified providers
+const publicUser = (u) => ({
+  id: u._id,
+  name: u.name,
+  email: u.email,
+  role: u.role,
+  area: u.area,
+  phone: u.phone,
+  status: u.status || (u.role === "provider" ? "pending" : "active"),
+  isVerified: u.isVerified ?? (u.role !== "provider"),
+});
 
 async function createUser({ name, email, password, role, area, phone, category }) {
   const exists = await User.findOne({ email: email.toLowerCase() });
@@ -14,10 +24,20 @@ async function createUser({ name, email, password, role, area, phone, category }
     throw err;
   }
   const hashed = await bcrypt.hash(password, 12);
-  const user = await User.create({ name, email, password: hashed, role, area, phone });
+  // Providers start as pending / not verified, customers start as active
+  const user = await User.create({
+    name,
+    email,
+    password: hashed,
+    role,
+    area,
+    phone,
+    status: role === "provider" ? "pending" : "active",
+    isVerified: role !== "provider",
+  });
 
   if (role === "provider") {
-    await Provider.create({ user: user._id, category, areas: area ? [area] : [] });
+    await Provider.create({ user: user._id, category, areas: area ? [area] : [], status: "pending" });
   }
   if (role === "customer") {
     await Wallet.create({ user: user._id, balance: 0 });
@@ -29,6 +49,10 @@ export const register = async (req, res) => {
   const { name, email, password, role = "customer", category, area, phone } = req.body;
   if (!name || !email || !password) {
     return res.status(400).json({ message: "name, email and password are required" });
+  }
+  // NEW: Password must be at least 6 - matches frontend, and shows clear error
+  if (password.length < 6) {
+    return res.status(400).json({ message: "Password must be at least 6 characters" });
   }
   if (!["customer", "provider"].includes(role)) {
     return res.status(400).json({ message: "Role must be customer or provider" });
@@ -47,6 +71,9 @@ export const registerAdmin = async (req, res) => {
   }
   if (!name || !email || !password) {
     return res.status(400).json({ message: "name, email and password are required" });
+  }
+  if (password.length < 6) {
+    return res.status(400).json({ message: "Password must be at least 6 characters" });
   }
   const user = await createUser({ name, email, password, role: "admin" });
   res.status(201).json({ token: signToken(user), user: publicUser(user) });
